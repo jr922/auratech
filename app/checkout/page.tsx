@@ -1,13 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect, useCallback } from "react";
+import dynamic from "next/dynamic";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { useCartStore } from "@/store/cartStore";
-import { ShieldCheck, Tag, ShoppingCart } from "lucide-react";
+import { ShieldCheck, Tag, ShoppingCart, MapPin, Navigation, Loader2, Truck } from "lucide-react";
 import { VisaLogo, MastercardLogo, AmexLogo, DinersLogo, YapeLogo, PlinLogo, NiubizLogo, BimLogo, BcpLogo, InterbankLogo, BbvaLogo } from "@/components/checkout/PaymentLogos";
 
 import { processCheckout } from "@/app/actions/checkout";
@@ -20,6 +21,36 @@ import { toast } from "sonner";
 import { PERU_UBIGEO } from "@/lib/ubigeo";
 import { getMyAddresses } from "@/app/actions/address";
 import { formatAddress } from "@/lib/address";
+import {
+  classifyPeruZone,
+  getDistrictCenterCoords,
+  isWithinLimaCallaoBounds,
+  DEFAULT_SHIPPING_CONFIG,
+  type ShippingZone,
+} from "@/lib/shipping";
+
+const LocationMapPicker = dynamic(
+  () => import("@/components/maps/LocationMapPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-56 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-sm text-slate-400 font-semibold">
+        Cargando mapa de entrega...
+      </div>
+    ),
+  }
+);
+
+interface ShippingQuoteResponse {
+  zone: ShippingZone;
+  shippingCost: number;
+  label: string;
+  distanceKm: number | null;
+  lat: number | null;
+  lng: number | null;
+  coordSource: "pin" | "district" | "none";
+  exceedsMotorizedRadius: boolean;
+}
 
 type SavedAddress = Awaited<ReturnType<typeof getMyAddresses>>[number];
 
@@ -86,6 +117,15 @@ export default function CheckoutPage() {
   // Estados y Lógica del Cupón
   const [couponInput, setCouponInput] = useState("");
   const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
+
+  // Estados del cálculo automático de envío por ubicación/coordenadas
+  const [pinCoords, setPinCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pinLockedByUser, setPinLockedByUser] = useState(false);
+  const [shippingQuote, setShippingQuote] = useState<ShippingQuoteResponse | null>(null);
+  const [isQuotingShipping, setIsQuotingShipping] = useState(false);
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const [isLocatingGps, setIsLocatingGps] = useState(false);
+  const quoteAbortRef = useRef<AbortController | null>(null);
 
   const subtotal = items.reduce((acc, item) => acc + (item.price * item.quantity), 0);
 
@@ -157,7 +197,16 @@ export default function CheckoutPage() {
   const selectedDepartment = watch("department");
   const receiptType = watch("receiptType");
   const selectedProvince = watch("province");
+  const selectedDistrict = watch("district");
+  const watchedAddress = watch("address");
   const deliveryType = watch("deliveryType");
+
+  const currentZone: ShippingZone | null =
+    deliveryType === "tienda"
+      ? "tienda"
+      : selectedDepartment
+      ? classifyPeruZone(selectedDepartment, selectedProvince)
+      : null;
 
   useEffect(() => {
     if (deliveryType === "tienda") {
@@ -165,27 +214,202 @@ export default function CheckoutPage() {
       return;
     }
     if (!selectedDepartment) return;
-    
-    if (selectedDepartment === "Lima" || selectedDepartment === "Callao") {
+
+    const zone = classifyPeruZone(selectedDepartment, selectedProvince);
+    if (zone === "lima_metro") {
       setShippingOption("lima");
     } else {
       setShippingOption("provincia");
     }
-  }, [selectedDepartment, deliveryType, setShippingOption]);
+  }, [selectedDepartment, selectedProvince, deliveryType, setShippingOption]);
+
+  // Al cambiar de distrito en Lima/Callao, reposicionar automáticamente el pin en el distrito
+  useEffect(() => {
+    if (deliveryType !== "domicilio" || currentZone !== "lima_metro") {
+      setPinCoords(null);
+      setPinLockedByUser(false);
+      return;
+    }
+    if (!selectedDistrict) return;
+    const center = getDistrictCenterCoords(selectedDistrict);
+    if (center) {
+      setPinCoords(center);
+      setPinLockedByUser(false);
+    }
+  }, [selectedDistrict, currentZone, deliveryType]);
+
+  // Geocodificar automáticamente la dirección escrita (si el usuario no movió el pin a mano/GPS)
+  const geocodeCurrentAddress = useCallback(
+    async (force = false) => {
+      if (deliveryType !== "domicilio" || currentZone !== "lima_metro") return;
+      if (!force && pinLockedByUser) return;
+      const addr = (watchedAddress || "").trim();
+      if (addr.length < 5 || !selectedDistrict) return;
+
+      setIsGeocoding(true);
+      try {
+        const params = new URLSearchParams({
+          q: addr,
+          district: selectedDistrict,
+          department: selectedDepartment || "Lima",
+        });
+        const res = await fetch(`/api/shipping/geocode?${params.toString()}`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            found?: boolean;
+            lat?: number;
+            lng?: number;
+          };
+          if (data.found && typeof data.lat === "number" && typeof data.lng === "number") {
+            setPinCoords({ lat: data.lat, lng: data.lng });
+            if (force) {
+              setPinLockedByUser(true);
+              toast.success("Dirección ubicada en el mapa");
+            }
+          } else if (force) {
+            toast.info("No encontramos la calle exacta", {
+              description: "Puedes arrastrar el pin manualmente a tu ubicación en el mapa.",
+            });
+          }
+        }
+      } catch {
+        // Silencioso en auto-geocoding
+      } finally {
+        setIsGeocoding(false);
+      }
+    },
+    [deliveryType, currentZone, pinLockedByUser, watchedAddress, selectedDistrict, selectedDepartment]
+  );
+
+  useEffect(() => {
+    if (deliveryType !== "domicilio" || currentZone !== "lima_metro") return;
+    if (pinLockedByUser) return;
+    const addr = (watchedAddress || "").trim();
+    if (addr.length < 6 || !selectedDistrict) return;
+
+    const timer = setTimeout(() => {
+      geocodeCurrentAddress(false);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [watchedAddress, selectedDistrict, currentZone, deliveryType, pinLockedByUser, geocodeCurrentAddress]);
+
+  // Cotizar automáticamente en el servidor cada vez que cambia destino o coordenadas
+  useEffect(() => {
+    if (deliveryType === "tienda") {
+      setShippingQuote({
+        zone: "tienda",
+        shippingCost: 0,
+        label: "Recojo en Tienda",
+        distanceKm: null,
+        lat: null,
+        lng: null,
+        coordSource: "none",
+        exceedsMotorizedRadius: false,
+      });
+      setIsQuotingShipping(false);
+      return;
+    }
+
+    if (!selectedDepartment) {
+      setShippingQuote(null);
+      return;
+    }
+
+    if (currentZone === "lima_metro" && !selectedDistrict && !pinCoords) {
+      setShippingQuote(null);
+      return;
+    }
+
+    quoteAbortRef.current?.abort();
+    const controller = new AbortController();
+    quoteAbortRef.current = controller;
+    setIsQuotingShipping(true);
+
+    fetch("/api/shipping/quote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        deliveryType,
+        department: selectedDepartment,
+        province: selectedProvince,
+        district: selectedDistrict,
+        lat: currentZone === "lima_metro" ? pinCoords?.lat ?? null : null,
+        lng: currentZone === "lima_metro" ? pinCoords?.lng ?? null : null,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ShippingQuoteResponse | null) => {
+        if (data && !controller.signal.aborted) {
+          setShippingQuote(data);
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.error("Error cotizando envío:", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsQuotingShipping(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [deliveryType, selectedDepartment, selectedProvince, selectedDistrict, currentZone, pinCoords]);
+
+  const handleUseMyGps = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      toast.error("Tu navegador no soporta geolocalización");
+      return;
+    }
+    setIsLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Math.round(pos.coords.latitude * 100000) / 100000;
+        const lng = Math.round(pos.coords.longitude * 100000) / 100000;
+        if (!isWithinLimaCallaoBounds(lat, lng)) {
+          toast.warning("Tu ubicación GPS está fuera de Lima Metropolitana y Callao", {
+            description: "Si estás en provincia, elige tu departamento para envío por agencia.",
+          });
+        } else {
+          setPinCoords({ lat, lng });
+          setPinLockedByUser(true);
+          toast.success("Ubicación GPS fijada en el mapa");
+        }
+        setIsLocatingGps(false);
+      },
+      () => {
+        toast.error("No pudimos obtener tu ubicación", {
+          description: "Activa el permiso de ubicación o arrastra el pin en el mapa.",
+        });
+        setIsLocatingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
 
   const paymentMethod = watch("paymentMethod");
 
 
   let dynamicDiscount = 0;
+  const isFreeShippingCoupon = appliedCoupon?.discountType === "FREE_SHIPPING";
   if (appliedCoupon) {
     if (appliedCoupon.discountType === "PERCENTAGE") {
       dynamicDiscount = subtotal * (appliedCoupon.discountValue / 100);
-    } else {
+    } else if (appliedCoupon.discountType === "FIXED") {
       dynamicDiscount = appliedCoupon.discountValue > subtotal ? subtotal : appliedCoupon.discountValue;
     }
   }
 
-  const shipping = shippingOption === "lima" ? 10.00 : shippingOption === "provincia" ? 25.00 : 0.00;
+  const shipping =
+    deliveryType === "tienda" || isFreeShippingCoupon
+      ? 0
+      : shippingQuote
+      ? shippingQuote.shippingCost
+      : shippingOption === "provincia"
+      ? DEFAULT_SHIPPING_CONFIG.provincesFee
+      : DEFAULT_SHIPPING_CONFIG.minLimaFee;
   const finalTotal = subtotal - dynamicDiscount + shipping;
 
   const executeCheckout = async (data: CheckoutForm) => {
@@ -218,7 +442,11 @@ export default function CheckoutPage() {
         variantId: i.variantId, 
         quantity: i.quantity
       })),
-      shippingOption,
+      shippingOption: deliveryType === "tienda" ? "tienda" : (shippingQuote?.zone ?? shippingOption),
+      shippingCoords:
+        deliveryType === "domicilio" && currentZone === "lima_metro" && pinCoords
+          ? pinCoords
+          : null,
       couponCode: appliedCoupon?.code,
       expectedTotal: finalTotal
     });
@@ -414,10 +642,111 @@ export default function CheckoutPage() {
                       {errors.district && <span className="text-xs text-red-500">{errors.district.message}</span>}
                     </div>
                     <div className="flex flex-col gap-2 md:col-span-2">
-                      <Label>Dirección exacta</Label>
-                      <Input {...register("address")} className={errors.address ? "border-red-500" : ""} />
+                      <div className="flex items-center justify-between gap-2">
+                        <Label>Dirección exacta</Label>
+                        {currentZone === "lima_metro" && selectedDistrict && (
+                          <button
+                            type="button"
+                            onClick={() => geocodeCurrentAddress(true)}
+                            disabled={isGeocoding || !watchedAddress || watchedAddress.trim().length < 5}
+                            className="text-xs font-bold text-blue-600 hover:text-blue-800 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            {isGeocoding ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <MapPin className="w-3.5 h-3.5" />
+                            )}
+                            Ubicar en el mapa
+                          </button>
+                        )}
+                      </div>
+                      <Input {...register("address")} placeholder="Ej. Av. Larco 345, Dpto 402" className={errors.address ? "border-red-500" : ""} />
                       {errors.address && <span className="text-xs text-red-500">{errors.address.message}</span>}
                     </div>
+
+                    {/* Mapa automático para Lima Metropolitana y Callao */}
+                    {currentZone === "lima_metro" && selectedDistrict && pinCoords && (
+                      <div className="md:col-span-2 rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5 sm:p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                              <MapPin className="w-4 h-4 text-blue-600" />
+                              Confirma tu punto de entrega en el mapa
+                            </p>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              Arrastra el pin o toca tu ubicación exacta para calcular el delivery al instante.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleUseMyGps}
+                            disabled={isLocatingGps}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-blue-300 text-blue-700 text-xs font-bold hover:bg-blue-50 transition shrink-0 disabled:opacity-50"
+                          >
+                            {isLocatingGps ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Navigation className="w-3.5 h-3.5" />
+                            )}
+                            Usar mi ubicación
+                          </button>
+                        </div>
+
+                        <LocationMapPicker
+                          lat={pinCoords.lat}
+                          lng={pinCoords.lng}
+                          zoom={pinLockedByUser ? 16 : 14}
+                          heightClass="h-56 sm:h-64"
+                          markerColor="#2563eb"
+                          onChange={(lat, lng) => {
+                            if (!isWithinLimaCallaoBounds(lat, lng)) {
+                              toast.warning("Ubica el pin dentro de Lima Metropolitana o Callao");
+                              return;
+                            }
+                            setPinCoords({ lat, lng });
+                            setPinLockedByUser(true);
+                          }}
+                        />
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl px-3.5 py-2.5 border border-slate-200 text-xs">
+                          <div className="flex items-center gap-2 text-slate-700 font-semibold">
+                            <Truck className="w-4 h-4 text-blue-600 shrink-0" />
+                            {isQuotingShipping ? (
+                              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Calculando tarifa exacta...
+                              </span>
+                            ) : shippingQuote ? (
+                              <span>{shippingQuote.label}</span>
+                            ) : (
+                              <span>Calculando tarifa...</span>
+                            )}
+                          </div>
+                          <span className="text-sm font-black text-blue-700">
+                            {isFreeShippingCoupon ? "Gratis (Cupón)" : `S/ ${shipping.toFixed(2)}`}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Aviso automático para Lima Provincias y resto del Perú */}
+                    {(currentZone === "lima_provincia" || currentZone === "provincia") && (
+                      <div className="md:col-span-2 rounded-2xl border border-purple-200 bg-purple-50/60 p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <Truck className="w-5 h-5 text-purple-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="text-sm font-bold text-purple-950">
+                              {shippingQuote?.label || "Envío por Agencia (Shalom / Olva)"}
+                            </p>
+                            <p className="text-xs text-purple-700 mt-0.5">
+                              Despacho seguro por agencia hacia {selectedProvince?.trim() || selectedDepartment}. Coordinamos tu entrega por WhatsApp al confirmar el pago.
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-sm font-black text-purple-900 shrink-0">
+                          {isQuotingShipping ? "..." : isFreeShippingCoupon ? "Gratis" : `S/ ${shipping.toFixed(2)}`}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-col gap-2 md:col-span-2">
                       <Label>Referencia (Opcional)</Label>
                       <Input {...register("reference")} placeholder="Ej. Frente al parque, al lado de la tienda" className={errors.reference ? "border-red-500" : ""} />
@@ -568,9 +897,27 @@ export default function CheckoutPage() {
                 </div>
               )}
               
-              <div className="flex justify-between text-slate-600 font-medium">
-                <span>Envío</span>
-                <span>S/ {shipping.toFixed(2)}</span>
+              <div className="flex justify-between items-start gap-2 text-slate-600 font-medium">
+                <div className="min-w-0">
+                  <span className="block">Envío</span>
+                  {deliveryType === "domicilio" && shippingQuote && (
+                    <span className="block text-[11px] text-slate-400 font-normal">
+                      {shippingQuote.label}
+                    </span>
+                  )}
+                  {deliveryType === "tienda" && (
+                    <span className="block text-[11px] text-emerald-600 font-semibold">
+                      Recojo en Tienda
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 font-bold text-slate-800">
+                  {isQuotingShipping
+                    ? "Calculando..."
+                    : shipping === 0
+                    ? "Gratis"
+                    : `S/ ${shipping.toFixed(2)}`}
+                </span>
               </div>
               <div className="flex justify-between text-lg md:text-xl font-black text-slate-900 mt-2 pt-4 border-t border-slate-100">
                 <span>Total</span>
@@ -595,12 +942,12 @@ export default function CheckoutPage() {
             <button 
               type="submit"
               form="checkout-form"
-              disabled={isProcessing || items.length === 0}
+              disabled={isProcessing || isQuotingShipping || items.length === 0}
               className={`w-full text-white font-black text-lg py-4 rounded-xl shadow-lg transition-all uppercase tracking-wide mt-4 ${
-                isProcessing || items.length === 0 ? 'bg-slate-400 cursor-not-allowed' : 'bg-slate-900 hover:bg-blue-600 shadow-slate-200 hover:shadow-blue-200'
+                isProcessing || isQuotingShipping || items.length === 0 ? 'bg-slate-400 cursor-not-allowed' : 'bg-slate-900 hover:bg-blue-600 shadow-slate-200 hover:shadow-blue-200'
               }`}
             >
-              {isProcessing ? 'Procesando...' : 'Realizar el Pedido'}
+              {isProcessing ? 'Procesando...' : isQuotingShipping ? 'Calculando envío...' : 'Realizar el Pedido'}
             </button>
             
             <div className="flex justify-center mt-4 text-emerald-600 font-bold">

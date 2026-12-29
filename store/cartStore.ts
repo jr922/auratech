@@ -17,10 +17,10 @@ interface CartStore {
   isHydrated: boolean;
   sessionId: string; // Generado para rastrear carritos de invitados
   shippingOption: 'lima' | 'provincia' | 'tienda';
-  appliedCoupon: { code: string, discountType: 'PERCENTAGE' | 'FIXED', discountValue: number } | null;
+  appliedCoupon: { code: string, discountType: 'PERCENTAGE' | 'FIXED' | 'FREE_SHIPPING', discountValue: number } | null;
   _setHydrated: () => void;
   setShippingOption: (option: 'lima' | 'provincia' | 'tienda') => void;
-  applyCoupon: (coupon: { code: string, discountType: 'PERCENTAGE' | 'FIXED', discountValue: number }) => void;
+  applyCoupon: (coupon: { code: string, discountType: 'PERCENTAGE' | 'FIXED' | 'FREE_SHIPPING', discountValue: number }) => void;
   removeCoupon: () => void;
   addItem: (item: CartItem) => void;
   removeItem: (id: string) => void;

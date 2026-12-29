@@ -100,7 +100,21 @@ export default async function PedidoPage(props: { params: Promise<{ id: string }
                 <p className="text-sm text-slate-600">{order.shippingAddress}</p>
                 <div className="flex flex-wrap gap-2 mt-2">
                   {order.billingDocument && <span className="text-xs font-medium text-slate-400 bg-white border border-slate-200 px-2 py-1 rounded">DNI/RUC: {order.billingDocument}</span>}
-                  {order.shippingOption && <span className="text-xs font-medium text-slate-400 bg-white border border-slate-200 px-2 py-1 rounded uppercase">Envío: {order.shippingOption}</span>}
+                  {order.shippingOption && (
+                    <span className="text-xs font-medium text-slate-500 bg-white border border-slate-200 px-2 py-1 rounded">
+                      Envío:{" "}
+                      {order.shippingOption === "lima_metro" || order.shippingOption === "lima"
+                        ? "Delivery Lima / Callao"
+                        : order.shippingOption === "lima_provincia"
+                        ? "Lima Provincias (Agencia)"
+                        : order.shippingOption === "provincia"
+                        ? "Provincia (Shalom / Olva)"
+                        : order.shippingOption === "tienda"
+                        ? "Recojo en Tienda"
+                        : order.shippingOption}
+                      {typeof order.shippingDistanceKm === "number" ? ` · ${order.shippingDistanceKm} km` : ""}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

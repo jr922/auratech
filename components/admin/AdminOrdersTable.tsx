@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { updateOrderStatus, dispatchOrder } from "@/app/actions/admin-orders";
 import { toast } from "sonner";
-import { Search, Package, Eye, Truck, Check } from "lucide-react";
+import { Search, Package, Eye, Truck, Check, MapPin } from "lucide-react";
 import Link from "next/link";
 
 export default function AdminOrdersTable({ initialOrders }: { initialOrders: any[] }) {
@@ -124,7 +124,18 @@ export default function AdminOrdersTable({ initialOrders }: { initialOrders: any
                       {new Date(order.createdAt).toLocaleDateString('es-PE')}
                     </td>
                     <td className="p-4 font-bold text-slate-900">
-                      S/ {order.total.toFixed(2)}
+                      <p>S/ {order.total.toFixed(2)}</p>
+                      {order.shippingCost > 0 && (
+                        <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+                          Envío: S/ {order.shippingCost.toFixed(2)}
+                          {typeof order.shippingDistanceKm === "number" ? ` · ${order.shippingDistanceKm} km` : ""}
+                        </p>
+                      )}
+                      {typeof order.estimatedDeliveryProfit === "number" && order.estimatedDeliveryProfit > 0 && (
+                        <p className="text-[11px] font-bold text-emerald-600">
+                          Ganancia envío: +S/ {order.estimatedDeliveryProfit.toFixed(2)}
+                        </p>
+                      )}
                     </td>
                     <td className="p-4 flex flex-col gap-2">
                       <select 
@@ -147,9 +158,22 @@ export default function AdminOrdersTable({ initialOrders }: { initialOrders: any
                       )}
                     </td>
                     <td className="p-4">
-                      <Link href={`/pedido/${order.id}`} target="_blank" className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg inline-flex items-center transition" title="Ver detalle">
-                        <Eye className="w-5 h-5" />
-                      </Link>
+                      <div className="flex items-center gap-1">
+                        {typeof order.shippingLat === "number" && typeof order.shippingLng === "number" && (
+                          <a
+                            href={`https://www.google.com/maps?q=${order.shippingLat},${order.shippingLng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg inline-flex items-center transition"
+                            title="Abrir ubicación exacta en Google Maps"
+                          >
+                            <MapPin className="w-5 h-5" />
+                          </a>
+                        )}
+                        <Link href={`/pedido/${order.id}`} target="_blank" className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg inline-flex items-center transition" title="Ver detalle">
+                          <Eye className="w-5 h-5" />
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -177,6 +201,17 @@ export default function AdminOrdersTable({ initialOrders }: { initialOrders: any
                   <div className="text-right shrink-0">
                     <p className="font-black text-slate-900">S/ {order.total.toFixed(2)}</p>
                     <p className="text-xs text-slate-500">{new Date(order.createdAt).toLocaleDateString('es-PE')}</p>
+                    {order.shippingCost > 0 && (
+                      <p className="text-[11px] text-slate-500">
+                        Envío S/ {order.shippingCost.toFixed(2)}
+                        {typeof order.shippingDistanceKm === "number" ? ` (${order.shippingDistanceKm} km)` : ""}
+                      </p>
+                    )}
+                    {typeof order.estimatedDeliveryProfit === "number" && order.estimatedDeliveryProfit > 0 && (
+                      <p className="text-[11px] font-bold text-emerald-600">
+                        +S/ {order.estimatedDeliveryProfit.toFixed(2)} envío
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -193,6 +228,17 @@ export default function AdminOrdersTable({ initialOrders }: { initialOrders: any
                     <option value="DELIVERED">ENTREGADO</option>
                     <option value="CANCELLED">CANCELADO</option>
                   </select>
+                  {typeof order.shippingLat === "number" && typeof order.shippingLng === "number" && (
+                    <a
+                      href={`https://www.google.com/maps?q=${order.shippingLat},${order.shippingLng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2.5 text-emerald-600 bg-emerald-50 hover:bg-emerald-100 rounded-lg inline-flex items-center transition shrink-0"
+                      title="Abrir en Google Maps"
+                    >
+                      <MapPin className="w-5 h-5" />
+                    </a>
+                  )}
                   <Link href={`/pedido/${order.id}`} target="_blank" className="p-2.5 text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center transition shrink-0" title="Ver detalle">
                     <Eye className="w-5 h-5" />
                   </Link>

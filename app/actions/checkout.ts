@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache";
 import { sendPendingPaymentEmail } from "@/lib/mail";
 import { rememberCheckoutAddress, type CheckoutAddressDetail } from "@/lib/address-book";
 import { MAIN_WAREHOUSE_ID } from "@/lib/constants";
+import { calculateServerShippingQuote } from "@/lib/shipping-server";
 
 export async function processCheckout(data: {
   name: string;
@@ -18,7 +19,8 @@ export async function processCheckout(data: {
   phone?: string;
   paymentMethod: string;
   items: { id: string; productId: string; variantId?: string; quantity: number }[];
-  shippingOption?: 'lima' | 'provincia' | 'tienda';
+  shippingOption?: 'lima' | 'provincia' | 'tienda' | 'lima_metro' | 'lima_provincia';
+  shippingCoords?: { lat: number; lng: number } | null;
   couponCode?: string | null;
   expectedTotal: number;
 }) {
@@ -55,6 +57,18 @@ export async function processCheckout(data: {
         data: { document: data.document }
       });
     }
+
+    // Cotizar envío en servidor ANTES de abrir la transacción Prisma
+    // (evita llamadas HTTP externas dentro de la transacción de BD).
+    const isStorePickup = data.shippingOption === "tienda";
+    const shippingQuote = await calculateServerShippingQuote({
+      deliveryType: isStorePickup ? "tienda" : "domicilio",
+      department: data.addressDetail?.state || (data.shippingOption === "lima" ? "Lima" : undefined),
+      province: data.addressDetail?.province || (data.shippingOption === "lima" ? "Lima" : undefined),
+      district: data.addressDetail?.city,
+      lat: data.shippingCoords?.lat ?? null,
+      lng: data.shippingCoords?.lng ?? null,
+    });
 
     const order = await prisma.$transaction(async (tx) => {
       let calculatedSubtotal = 0;
@@ -189,21 +203,16 @@ export async function processCheckout(data: {
         }
       }
 
-      // 3. Calcular envío
-      let shippingCost = 0;
-      if (data.shippingOption === 'tienda' || isFreeShipping) {
-        shippingCost = 0;
-      } else if (data.shippingOption === 'lima') {
-        shippingCost = 10;
-      } else if (data.shippingOption === 'provincia') {
-        shippingCost = 25;
-      }
+      // 3. Calcular envío (cotizado y validado en servidor por coordenadas / zona)
+      const shippingCost = isFreeShipping || isStorePickup ? 0 : shippingQuote.shippingCost;
+      const estimatedDeliveryCost = isFreeShipping || isStorePickup ? 0 : shippingQuote.estimatedDeliveryCost;
+      const estimatedDeliveryProfit = isFreeShipping || isStorePickup ? 0 : shippingQuote.estimatedDeliveryProfit;
 
       const finalTotal = Math.max(0, calculatedSubtotal - discountAmount) + shippingCost;
 
       // 4. PRICE HANDSHAKE (Candado Financiero)
       if (Math.abs(finalTotal - data.expectedTotal) > 0.01) {
-        throw new Error("El precio de algunos productos o el cupón han sido actualizados en tiempo real. Por favor, revisa el nuevo total en tu carrito antes de pagar.");
+        throw new Error("El precio de los productos o el costo de envío cambió en tiempo real. Por favor, revisa el nuevo total antes de pagar.");
       }
 
       // 4. Crear la orden con el total validado y los DATOS DE ENVÍO
@@ -221,9 +230,14 @@ export async function processCheckout(data: {
           couponCode: data.couponCode || null,
           discountAmount,
           shippingCost,
+          shippingLat: isStorePickup ? null : shippingQuote.lat,
+          shippingLng: isStorePickup ? null : shippingQuote.lng,
+          shippingDistanceKm: isStorePickup ? null : shippingQuote.distanceKm,
+          estimatedDeliveryCost,
+          estimatedDeliveryProfit,
           shippingAddress: data.address,
           billingDocument: data.document,
-          shippingOption: data.shippingOption,
+          shippingOption: shippingQuote.zone,
           items: {
             create: orderItemsToCreate
           },

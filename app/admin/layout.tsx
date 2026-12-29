@@ -2,12 +2,13 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { LayoutDashboard, Package, ShoppingCart, Users, LogOut, MessageSquare } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingCart, Users, LogOut, MessageSquare, Truck } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/admin", label: "Dashboard", shortLabel: "Dashboard", icon: LayoutDashboard, color: "text-blue-500" },
   { href: "/admin/pedidos", label: "Pedidos", shortLabel: "Pedidos", icon: ShoppingCart, color: "text-emerald-500" },
   { href: "/admin/productos", label: "Productos", shortLabel: "Productos", icon: Package, color: "text-orange-500" },
+  { href: "/admin/envios", label: "Tarifas de Envío", shortLabel: "Envíos", icon: Truck, color: "text-cyan-400" },
   { href: "/admin/clientes", label: "Clientes", shortLabel: "Clientes", icon: Users, color: "text-purple-500" },
   { href: "/admin/mensajes", label: "Mensajes & Reclamos", shortLabel: "Mensajes", icon: MessageSquare, color: "text-pink-500" },
 ];

@@ -107,6 +107,11 @@ model Order {
   couponCode      String? // Cupón aplicado (para devolver el uso si se cancela)
   discountAmount  Float            @default(0)
   shippingCost    Float            @default(0)
+  shippingLat             Float?
+  shippingLng             Float?
+  shippingDistanceKm      Float?
+  estimatedDeliveryCost   Float?
+  estimatedDeliveryProfit Float?
   paymentAttempts PaymentAttempt[]
 
   // --- Cimientos: Auditoría y Marketing ---
@@ -364,4 +369,22 @@ model PasswordResetToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// Configuración dinámica de tarifas y cálculo de envíos (singleton id = "default")
+model ShippingConfig {
+  id               String   @id @default("default")
+  originName       String   @default("Centro de Lima (Wilson)")
+  originLat        Float    @default(-12.0553)
+  originLng        Float    @default(-77.0370)
+  baseFare         Float    @default(5.5) // Tarifa base motorizado (S/)
+  perKmRate        Float    @default(1.2) // Costo por km recorrido (S/)
+  pickupSurcharge  Float    @default(3.0) // Recojo/parada en proveedor (S/)
+  trafficBufferPct Float    @default(15) // % colchón tráfico / hora punta
+  profitMargin     Float    @default(5.0) // Ganancia fija deseada por delivery (S/)
+  minLimaFee       Float    @default(16.0) // Tarifa mínima Lima Metropolitana y Callao (S/)
+  maxDeliveryKm    Float    @default(45.0) // Radio máximo delivery motorizado (km)
+  limaProvincesFee Float    @default(25.0) // Tarifa Lima Provincias por agencia Shalom/Olva (S/)
+  provincesFee     Float    @default(30.0) // Tarifa Provincias resto del Perú Shalom/Olva (S/)
+  updatedAt        DateTime @updatedAt
 }

@@ -10,6 +10,7 @@ import { validateCoupon } from "@/app/actions/coupons";
 
 import ProductCard from "@/components/ui/ProductCard";
 import type { Product } from "@/lib/data";
+import { DEFAULT_SHIPPING_CONFIG } from "@/lib/shipping";
 
 export default function CartPage() {
   const { items, removeItem, updateQuantity, totalPrice, shippingOption, setShippingOption, appliedCoupon, applyCoupon, removeCoupon } = useCartStore();
@@ -17,6 +18,11 @@ export default function CartPage() {
   const [recommended, setRecommended] = useState<Product[]>([]);
   const [couponInput, setCouponInput] = useState("");
   const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
+  const [shippingRates, setShippingRates] = useState({
+    minLimaFee: Math.ceil(DEFAULT_SHIPPING_CONFIG.minLimaFee),
+    limaProvincesFee: Math.ceil(DEFAULT_SHIPPING_CONFIG.limaProvincesFee),
+    provincesFee: Math.ceil(DEFAULT_SHIPPING_CONFIG.provincesFee),
+  });
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -27,6 +33,14 @@ export default function CartPage() {
         if (Array.isArray(data)) setRecommended(data);
       })
       .catch(console.error);
+    fetch('/api/shipping/config')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && typeof data.minLimaFee === "number") {
+          setShippingRates(data);
+        }
+      })
+      .catch(() => {});
   }, []);
   
   const subtotal = totalPrice();
@@ -51,12 +65,19 @@ export default function CartPage() {
   if (appliedCoupon) {
     if (appliedCoupon.discountType === "PERCENTAGE") {
       dynamicDiscount = subtotal * (appliedCoupon.discountValue / 100);
-    } else {
+    } else if (appliedCoupon.discountType === "FIXED") {
       dynamicDiscount = appliedCoupon.discountValue > subtotal ? subtotal : appliedCoupon.discountValue;
     }
   }
   
-  const shippingCost = shippingOption === "lima" ? 10.00 : shippingOption === "provincia" ? 25.00 : 0.00;
+  const isFreeShippingCoupon = appliedCoupon?.discountType === "FREE_SHIPPING";
+  const shippingCost = isFreeShippingCoupon
+    ? 0
+    : shippingOption === "lima"
+    ? shippingRates.minLimaFee
+    : shippingOption === "provincia"
+    ? shippingRates.provincesFee
+    : 0.00;
   const finalTotal = subtotal - dynamicDiscount + (items.length > 0 ? shippingCost : 0);
 
   if (!isMounted) return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-slate-500 text-lg">Cargando carrito...</div>;
@@ -302,9 +323,12 @@ export default function CartPage() {
                       onChange={() => setShippingOption("lima")}
                       className="w-4 h-4 text-blue-600"
                     />
-                    <span className="text-sm font-medium text-slate-700">Envío Lima Metropolitana</span>
+                    <div>
+                      <span className="text-sm font-medium text-slate-700 block">Delivery Lima y Callao</span>
+                      <span className="text-[11px] text-slate-400 block">Precio exacto por ubicación en checkout</span>
+                    </div>
                   </div>
-                  <span className="text-sm font-bold text-slate-900">S/ 10.00</span>
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap">Desde S/ {shippingRates.minLimaFee.toFixed(2)}</span>
                 </label>
 
                 <label className={`flex justify-between items-center p-3 rounded-xl border cursor-pointer transition ${shippingOption === "provincia" ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:bg-slate-50"}`}>
@@ -316,9 +340,12 @@ export default function CartPage() {
                       onChange={() => setShippingOption("provincia")}
                       className="w-4 h-4 text-blue-600"
                     />
-                    <span className="text-sm font-medium text-slate-700">Envío a Provincia</span>
+                    <div>
+                      <span className="text-sm font-medium text-slate-700 block">Provincias (Shalom / Olva)</span>
+                      <span className="text-[11px] text-slate-400 block">Incluye Lima Provincias y todo el Perú</span>
+                    </div>
                   </div>
-                  <span className="text-sm font-bold text-slate-900">S/ 25.00</span>
+                  <span className="text-sm font-bold text-slate-900 whitespace-nowrap">S/ {shippingRates.provincesFee.toFixed(2)}</span>
                 </label>
                 
                 <label className={`flex justify-between items-center p-3 rounded-xl border cursor-pointer transition ${shippingOption === "tienda" ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:bg-slate-50"}`}>
