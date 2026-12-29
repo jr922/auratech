@@ -28,12 +28,15 @@ export async function liveSearchProducts(query: string) {
       if (Array.isArray(parsed) && parsed.length > 0) images = parsed;
     } catch {}
 
+    const hasValidDiscount =
+      p.originalPrice != null && p.originalPrice > p.price;
+
     return {
       id: p.id,
       name: p.name,
       slug: p.slug,
       price: p.price,
-      originalPrice: p.originalPrice,
+      originalPrice: hasValidDiscount ? p.originalPrice : null,
       image: images[0],
       category: p.category?.name || "General"
     };

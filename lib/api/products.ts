@@ -22,14 +22,20 @@ function mapToProduct(dbProduct: DbProductInput): Product {
     }
   }
 
+  const hasValidDiscount =
+    dbProduct.originalPrice != null && dbProduct.originalPrice > dbProduct.price;
+  const discountPercent = hasValidDiscount
+    ? Math.round((1 - dbProduct.price / dbProduct.originalPrice!) * 100)
+    : 0;
+
   return {
     id: dbProduct.id,
     name: dbProduct.name,
     description: dbProduct.description,
     category: dbProduct.category?.name || "Sin Categoría",
     price: dbProduct.price,
-    originalPrice: dbProduct.originalPrice || undefined,
-    discountBadge: dbProduct.originalPrice ? `-${Math.round((1 - dbProduct.price / dbProduct.originalPrice) * 100)}%` : undefined,
+    originalPrice: hasValidDiscount ? dbProduct.originalPrice! : undefined,
+    discountBadge: hasValidDiscount && discountPercent > 0 ? `-${discountPercent}%` : undefined,
     isNew: true, // Esto podría ser calculado basado en createdAt
     images: parsedImages,
     rating: avgRating,

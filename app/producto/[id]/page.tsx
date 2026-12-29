@@ -46,19 +46,23 @@ export default async function SingleProductPage(props: { params: Promise<{ id: s
     avgRating = Number((sum / dbProduct.reviews.length).toFixed(1));
   }
 
+  const hasValidDiscount =
+    dbProduct.originalPrice != null && dbProduct.originalPrice > dbProduct.price;
+  const discountPercent = hasValidDiscount
+    ? Math.round((1 - dbProduct.price / dbProduct.originalPrice!) * 100)
+    : 0;
+
   const productData = {
     id: dbProduct.id,
     name: dbProduct.name,
     category: dbProduct.category.name,
-    categorySlug: (dbProduct.category as any).slug,
+    categorySlug: (dbProduct.category as { name: string; slug?: string }).slug,
     price: dbProduct.price,
-    originalPrice: dbProduct.originalPrice || undefined,
-    discount: dbProduct.originalPrice 
-      ? `${Math.round((1 - dbProduct.price / dbProduct.originalPrice) * 100)}%` 
-      : null,
+    originalPrice: hasValidDiscount ? dbProduct.originalPrice! : undefined,
+    discount: hasValidDiscount && discountPercent > 0 ? `${discountPercent}%` : null,
     rating: avgRating, 
     reviewsCount: dbProduct.reviews?.length || 0,
-    reviewsData: (dbProduct.reviews as any[]) || [],
+    reviewsData: (dbProduct.reviews as unknown as { id: string; authorName: string; rating: number; comment: string; createdAt: string | number | Date }[]) || [],
     description: dbProduct.description,
     colors: [{ name: "Standard", hex: "#000000" }], // Mantener por retrocompatibilidad
     images: dbProduct.parsedImages,
